@@ -18,7 +18,8 @@ pub mod types;
 pub mod utils;
 
 mod auto_mas_batch;
-mod auto_mas_launch;
+pub(crate) mod auto_mas_context;
+pub mod auto_mas_launch;
 pub mod account_state;
 pub mod adventure_report;
 pub mod app_config;

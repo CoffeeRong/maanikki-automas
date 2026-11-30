@@ -12,6 +12,10 @@ fn main() {
 
     let _cli = mxu_lib::commands::system::init_cli();
 
+    // AUTO-MAS 受控启动：必须在创建窗口与自提权之前完成校验，
+    // 参数不合法时直接以退出码 2 结束，绝不退化成普通自启动。
+    let _launch = mxu_lib::commands::auto_mas_launch::init_launch();
+
     #[cfg(target_os = "windows")]
     {
         // 设置 WebView2 数据目录为程序所在目录下的 webview_data 文件夹

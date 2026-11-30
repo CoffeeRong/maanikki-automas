@@ -170,9 +170,46 @@ pub fn run() {
                     .filter(|&p| p > 0)
                     .unwrap_or(web_server::DEFAULT_PORT);
 
-                web_server::set_web_server_enabled(web_server_enabled);
-
                 drop(settings);
+
+                // AUTO-MAS 启动：端口与实例由对端确定，必须严格绑定本机端口。
+                // 绑定失败直接以退出码 3 结束：静默漂移到 port+1 只会让对端
+                // 连到另一个进程，比启动失败更难排查。
+                let auto_mas = commands::auto_mas_launch::launch()
+                    .cloned()
+                    .map(std::sync::Arc::new);
+                let (web_server_enabled, allow_lan_access, web_port, strict_listener) =
+                    match auto_mas.as_ref() {
+                        Some(launch) => {
+                            if !web_server_enabled || allow_lan_access {
+                                log::warn!(
+                                    "AUTO-MAS launch overrides web server settings (enabled={}, lan={})",
+                                    web_server_enabled,
+                                    allow_lan_access
+                                );
+                            }
+                            let listener = match web_server::bind_strict_listener(launch.web_port)
+                            {
+                                Ok(listener) => listener,
+                                Err(err) => {
+                                    eprintln!(
+                                        "[auto-mas] cannot bind 127.0.0.1:{}: {}",
+                                        launch.web_port, err
+                                    );
+                                    std::process::exit(3);
+                                }
+                            };
+                            (true, false, launch.web_port, Some(listener))
+                        }
+                        None => (
+                            web_server_enabled,
+                            allow_lan_access,
+                            web_port,
+                            None,
+                        ),
+                    };
+
+                web_server::set_web_server_enabled(web_server_enabled);
 
                 if web_server_enabled {
                     tauri::async_runtime::spawn(async move {
@@ -183,6 +220,8 @@ pub fn run() {
                             ws_clone,
                             web_port,
                             allow_lan_access,
+                            auto_mas,
+                            strict_listener,
                         )
                         .await;
                     });

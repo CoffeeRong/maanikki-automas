@@ -48,6 +48,9 @@ pub struct Cli {
     /// Experimental correlation marker. It is not an account ID or a secret.
     #[arg(long = "auto-mas-run-id")]
     pub auto_mas_run_id: Option<String>,
+    /// AUTO-MAS 指定的本机 Web 服务端口；出现即表示本次由 AUTO-MAS 启动。
+    #[arg(long = "web-port")]
+    pub web_port: Option<u16>,
 }
 
 pub fn init_cli() -> &'static Cli {
@@ -104,6 +107,14 @@ MXU 命令行参数
 
   -q, --quit-after-run
       当本次启动实际触发自动执行后，在任务完成时自动退出
+
+  --auto-mas-run-id <uuid>
+      由 AUTO-MAS 传入的本次运行标识，仅用于关联同一次受控启动
+      该参数存在时表示本次启动由 AUTO-MAS 控制，实例与端口必须显式且唯一
+
+  --web-port <端口>
+      由 AUTO-MAS 指定的本机 Web 服务端口（1024-65535）
+      AUTO-MAS 启动时必须提供；端口被占用会直接退出而不是自动换端口
 
 示例:
   {exe_name} --autostart --instance \"日常任务\"
@@ -790,21 +801,12 @@ pub fn get_start_instance() -> Option<String> {
 
 /// Experimental integration context. Reject malformed requests instead of
 /// allowing legacy CLI recovery to choose another instance.
+///
+/// 参数在进程启动最早期已由 `auto_mas_launch::init_launch()` 校验并固化；
+/// 这里只回读结果，不再重复解析，避免命令与进程对"是否 AUTO-MAS 启动"判断不一致。
 #[tauri::command]
 pub fn get_auto_mas_run_id() -> Result<Option<String>, String> {
-    let cli = init_cli();
-    let args: Vec<String> = std::env::args_os()
-        .skip(1)
-        .map(|arg| arg.to_string_lossy().into_owned())
-        .collect();
-    super::auto_mas_launch::launch_run_id(
-        &args,
-        cli.auto_mas_run_id.as_deref(),
-        cli.autostart,
-        cli.instance.as_deref(),
-        cli.quit_after_run,
-    )
-    .map_err(str::to_string)
+    Ok(super::auto_mas_launch::launch().map(|launch| launch.run_id.clone()))
 }
 
 /// 检查命令行是否包含 -q/--quit-after-run 参数（任务完成后关闭自身）

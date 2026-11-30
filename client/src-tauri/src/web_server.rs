@@ -23,6 +23,8 @@ use tower_http::cors::CorsLayer;
 
 use crate::commands::{
     app_config::AppConfigState,
+    auto_mas_context::{handle_get_auto_mas_context, handle_auto_mas_shutdown},
+    auto_mas_launch::AutoMasLaunch,
     maa_agent::{start_tasks_impl, stop_agent_impl},
     maa_core::{
         connect_controller_impl, destroy_instance_impl, disconnect_controller_impl,
@@ -177,18 +179,31 @@ async fn serve_embedded(uri: axum::http::Uri) -> impl IntoResponse {
     StatusCode::NOT_FOUND.into_response()
 }
 
+/// 严格绑定 AUTO-MAS 指定的端口。
+///
+/// 与普通启动不同，这里不做重试、不递增端口：调用方要能确定地连到本进程。
+pub fn bind_strict_listener(port: u16) -> std::io::Result<std::net::TcpListener> {
+    let listener = std::net::TcpListener::bind(("127.0.0.1", port))?;
+    listener.set_nonblocking(true)?;
+    Ok(listener)
+}
+
 /// axum 应用共享状态
 #[derive(Clone)]
-struct WebState {
-    app_config: Arc<AppConfigState>,
-    maa_state: Arc<MaaState>,
-    app_handle: tauri::AppHandle,
-    ws_broadcast: Arc<WsBroadcast>,
+pub(crate) struct WebState {
+    pub(crate) app_config: Arc<AppConfigState>,
+    pub(crate) maa_state: Arc<MaaState>,
+    pub(crate) app_handle: tauri::AppHandle,
+    pub(crate) ws_broadcast: Arc<WsBroadcast>,
+    /// 本次进程是否由 AUTO-MAS 启动；`None` 表示普通手工启动。
+    pub(crate) auto_mas: Option<Arc<AutoMasLaunch>>,
 }
 
 /// 启动 Web 服务器（在独立的 tokio 任务中运行，不阻塞 Tauri 启动）
 ///
 /// `allow_lan_access` 为 true 时绑定 0.0.0.0（局域网可访问），否则绑定 127.0.0.1（仅本机）。
+/// `strict_listener` 有值时表示 AUTO-MAS 启动：只服务该 listener，绝不漂移端口。
+#[allow(clippy::too_many_arguments)]
 pub async fn start_web_server(
     app_config: Arc<AppConfigState>,
     maa_state: Arc<MaaState>,
@@ -196,12 +211,15 @@ pub async fn start_web_server(
     ws_broadcast: Arc<WsBroadcast>,
     port: u16,
     allow_lan_access: bool,
+    auto_mas: Option<Arc<AutoMasLaunch>>,
+    strict_listener: Option<std::net::TcpListener>,
 ) {
     let state = WebState {
         app_config,
         maa_state,
         app_handle,
         ws_broadcast,
+        auto_mas,
     };
 
     // API 路由
@@ -315,6 +333,12 @@ pub async fn start_web_server(
         )
         // 本地文件代理（浏览器通过此端点访问 exe 目录下的资源文件）
         .route("/local-file", get(handle_serve_local_file))
+        // AUTO-MAS 受控会话：归属上下文与优雅退出
+        .route("/auto-mas/context", get(handle_get_auto_mas_context))
+        .route(
+            "/system/shutdown",
+            axum::routing::post(handle_auto_mas_shutdown),
+        )
         .with_state(state);
 
     // 主路由：API + 静态前端页面
@@ -382,9 +406,18 @@ pub async fn start_web_server(
     };
 
     // 端口绑定策略：
+    // 0. AUTO-MAS 启动（strict_listener）只服务预绑定端口，失败即退出码 3
     // 1. 先对默认端口重试几次（处理开发热重载时旧进程尚未退出的瞬态冲突）
     // 2. 若仍失败，尝试后续端口（port+1, port+2, ...）
-    let listener = {
+    let listener = if let Some(std_listener) = strict_listener {
+        match tokio::net::TcpListener::from_std(std_listener) {
+            Ok(listener) => Some((listener, port)),
+            Err(e) => {
+                log::error!("Web server cannot serve AUTO-MAS port {}: {}", port, e);
+                std::process::exit(3);
+            }
+        }
+    } else {
         let mut result = None;
 
         // Phase 1: 重试默认端口（最多 3 次，间隔 1s）
