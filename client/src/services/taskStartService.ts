@@ -8,6 +8,8 @@ export interface TaskStartOptions extends TaskRunFilterOptions {
   schedulePolicyName?: string;
   /** 自动连接阶段变化回调（用于 UI 状态更新） */
   onPhaseChange?: (phase: AutoConnectPhase) => void;
+  /** Optional integration batch token, not a game-account identifier. */
+  autoMasRunId?: string;
 }
 
 export type TaskStartHandler = (instance: Instance, options?: TaskStartOptions) => Promise<boolean>;

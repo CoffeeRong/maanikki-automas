@@ -1394,6 +1394,10 @@ pub fn run_task_impl(
     let mut instances = state.instances.lock().map_err(|e| e.to_string())?;
     let instance = instances.get_mut(instance_id).ok_or("Instance not found")?;
     instance.start_generation = instance.start_generation.wrapping_add(1);
+    // A separate single-task entry point must not inherit an earlier batch token.
+    instance.task_run_state.auto_mas_run_id = None;
+    instance.task_run_state.auto_mas_requested_tasks = None;
+    instance.task_run_state.auto_mas_submitted_tasks = None;
 
     let resource = instance.resource.as_ref().ok_or("Resource not loaded")?;
     let controller = instance
@@ -1735,6 +1739,11 @@ pub fn stop_task_impl(state: &MaaState, instance_id: &str) -> Result<(), String>
     let mut instances = state.instances.lock().map_err(|e| e.to_string())?;
     let instance = instances.get_mut(instance_id).ok_or("Instance not found")?;
     instance.start_generation = instance.start_generation.wrapping_add(1);
+    // A stop may race late callbacks, including callbacks from the previous run.
+    // Drop correlation even if no tasker exists; cancellation is not yet exported.
+    instance.task_run_state.auto_mas_run_id = None;
+    instance.task_run_state.auto_mas_requested_tasks = None;
+    instance.task_run_state.auto_mas_submitted_tasks = None;
     let Some(tasker) = instance.tasker.as_ref() else {
         instance.stop_in_progress = true;
         instance.stop_started_at = Some(Instant::now());

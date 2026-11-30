@@ -179,6 +179,14 @@ pub struct TaskRunState {
     pub current_task_index: usize,
     /// 实例级整体状态（None/"Running"/"Succeeded"/"Failed"）
     pub overall_status: Option<String>,
+    /// Optional, per-batch correlation token. This does not identify a game account.
+    #[serde(default)]
+    pub auto_mas_run_id: Option<String>,
+    /// Requested and accepted counts for the correlated batch.
+    #[serde(default)]
+    pub auto_mas_requested_tasks: Option<usize>,
+    #[serde(default)]
+    pub auto_mas_submitted_tasks: Option<usize>,
 }
 
 /// 实例运行时状态（用于前端查询）

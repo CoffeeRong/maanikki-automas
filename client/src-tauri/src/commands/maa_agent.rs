@@ -615,7 +615,14 @@ pub async fn start_tasks_impl(
     pi_envs: Option<HashMap<String, String>>,
     reset_state: bool,
     controller_info: Option<ControllerInfo>,
+    auto_mas_run_id: Option<String>,
 ) -> Result<Vec<i64>, String> {
+    super::auto_mas_batch::validate_batch(
+        auto_mas_run_id.as_deref(),
+        reset_state,
+        tasks.iter().map(|task| task.selected_task_id.as_deref()),
+    )
+    .map_err(str::to_string)?;
     info!("start_tasks_impl called");
 
     info!("instance_id: {}", instance_id);
@@ -979,6 +986,15 @@ pub async fn start_tasks_impl(
         let instance = instances
             .get_mut(&instance_id)
             .ok_or("Instance not found")?;
+        // A stop can happen between the earlier cancellation check and acquiring
+        // this lock. A correlated batch must never post after that stop.
+        if auto_mas_run_id.is_some()
+            && (instance.start_generation != start_generation || instance.stop_in_progress)
+        {
+            drop(instances);
+            super::telemetry::on_run_cancelled(&instance_id);
+            return Err("MXU_PRE_ACTION_CANCELLED".to_string());
+        }
         // 持锁提交，确保任务开始回调不会早于遥测元数据登记，且遵循 instances -> RUNS 锁顺序
         let mut telemetry_posting = super::telemetry::begin_posting(&instance_id);
         if reset_state {
@@ -989,6 +1005,14 @@ pub async fn start_tasks_impl(
             state.mappings.clear();
             state.pending_task_ids.clear();
             state.current_task_index = 0;
+        }
+        // Any appended batch invalidates previous correlation: it is no longer
+        // the exact one-batch run requested by the integration.
+        {
+            let state = &mut instance.task_run_state;
+            state.auto_mas_run_id = None;
+            state.auto_mas_requested_tasks = None;
+            state.auto_mas_submitted_tasks = None;
         }
         for (idx, task) in tasks.iter().enumerate() {
             debug!("[start_tasks] Preparing task {}: entry={}", idx, task.entry);
@@ -1043,6 +1067,13 @@ pub async fn start_tasks_impl(
             task_ids.len()
         );
         let state = &mut instance.task_run_state;
+        if let Some(batch) = super::auto_mas_batch::completed_submission(
+            auto_mas_run_id.as_deref(), reset_state, tasks.len(), task_ids.len(),
+        ) {
+            state.auto_mas_run_id = Some(batch.run_id);
+            state.auto_mas_requested_tasks = Some(batch.requested_tasks);
+            state.auto_mas_submitted_tasks = Some(batch.submitted_tasks);
+        }
         if reset_state && task_ids.is_empty() {
             state.overall_status = Some("Failed".to_string());
             instance.task_ids.clear();
@@ -1088,6 +1119,7 @@ pub async fn maa_start_tasks(
     pi_envs: Option<HashMap<String, String>>,
     reset_state: Option<bool>,
     controller_info: Option<ControllerInfo>,
+    auto_mas_run_id: Option<String>,
 ) -> Result<Vec<i64>, String> {
     start_tasks_impl(
         app,
@@ -1100,6 +1132,7 @@ pub async fn maa_start_tasks(
         pi_envs,
         reset_state.unwrap_or(true),
         controller_info,
+        auto_mas_run_id,
     )
     .await
 }

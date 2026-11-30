@@ -540,6 +540,7 @@ export const maaService = {
     piEnvs?: Record<string, string>,
     controllerInfo?: ControllerTelemetryInfo,
     logRedactSecrets?: string[],
+    autoMasRunId?: string,
   ): Promise<number[]> {
     if (isUpdateInstalledPendingRestart()) {
       throw new TaskStartRejectedError('软件更新已安装完成，请先重启客户端后再运行任务。');
@@ -593,6 +594,7 @@ export const maaService = {
           tcp_compat_mode: tcpCompatMode || false,
           pi_envs: agentConfigs && agentConfigs.length > 0 && piEnvs ? piEnvs : null,
           controller_info: controllerInfo ?? null,
+          auto_mas_run_id: autoMasRunId ?? null,
         },
       );
       log.info('任务已提交 (HTTP), taskIds:', result.taskIds);
@@ -607,6 +609,7 @@ export const maaService = {
       tcpCompatMode: tcpCompatMode || false,
       piEnvs: hasAgent && piEnvs ? piEnvs : null,
       controllerInfo: controllerInfo ?? null,
+      autoMasRunId: autoMasRunId ?? null,
     });
     log.info('任务已提交, taskIds:', taskIds);
     return taskIds;
@@ -740,6 +743,9 @@ export const maaService = {
           pendingTaskIds: number[];
           currentTaskIndex: number;
           overallStatus: string | null;
+          autoMasRunId: string | null;
+          autoMasRequestedTasks: number | null;
+          autoMasSubmittedTasks: number | null;
         };
       }
     >;
@@ -755,6 +761,9 @@ export const maaService = {
         pending_task_ids: number[];
         current_task_index: number;
         overall_status: string | null;
+        auto_mas_run_id?: string | null;
+        auto_mas_requested_tasks?: number | null;
+        auto_mas_submitted_tasks?: number | null;
       };
       type RawInstanceState = {
         connected: boolean;
@@ -790,6 +799,9 @@ export const maaService = {
             pendingTaskIds: number[];
             currentTaskIndex: number;
             overallStatus: string | null;
+            autoMasRunId: string | null;
+            autoMasRequestedTasks: number | null;
+            autoMasSubmittedTasks: number | null;
           };
         }
       > = {};
@@ -807,6 +819,9 @@ export const maaService = {
             pendingTaskIds: trs.pending_task_ids ?? [],
             currentTaskIndex: trs.current_task_index ?? 0,
             overallStatus: trs.overall_status ?? null,
+            autoMasRunId: trs.auto_mas_run_id ?? null,
+            autoMasRequestedTasks: trs.auto_mas_requested_tasks ?? null,
+            autoMasSubmittedTasks: trs.auto_mas_submitted_tasks ?? null,
           },
         };
       }

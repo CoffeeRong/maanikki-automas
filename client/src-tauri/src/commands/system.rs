@@ -45,6 +45,9 @@ pub struct Cli {
     pub instance: Option<String>,
     #[arg(short = 'q', long = "quit-after-run")]
     pub quit_after_run: bool,
+    /// Experimental correlation marker. It is not an account ID or a secret.
+    #[arg(long = "auto-mas-run-id")]
+    pub auto_mas_run_id: Option<String>,
 }
 
 pub fn init_cli() -> &'static Cli {
@@ -783,6 +786,25 @@ pub fn is_autostart() -> bool {
 #[tauri::command]
 pub fn get_start_instance() -> Option<String> {
     init_cli().instance.clone()
+}
+
+/// Experimental integration context. Reject malformed requests instead of
+/// allowing legacy CLI recovery to choose another instance.
+#[tauri::command]
+pub fn get_auto_mas_run_id() -> Result<Option<String>, String> {
+    let cli = init_cli();
+    let args: Vec<String> = std::env::args_os()
+        .skip(1)
+        .map(|arg| arg.to_string_lossy().into_owned())
+        .collect();
+    super::auto_mas_launch::launch_run_id(
+        &args,
+        cli.auto_mas_run_id.as_deref(),
+        cli.autostart,
+        cli.instance.as_deref(),
+        cli.quit_after_run,
+    )
+    .map_err(str::to_string)
 }
 
 /// 检查命令行是否包含 -q/--quit-after-run 参数（任务完成后关闭自身）

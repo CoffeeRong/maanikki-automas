@@ -353,6 +353,7 @@ pub fn run() {
             commands::system::is_workstation_locked,
             commands::system::is_autostart,
             commands::system::get_start_instance,
+            commands::system::get_auto_mas_run_id,
             commands::system::has_quit_after_run_flag,
             commands::system::restart_as_admin,
             commands::system::maa_set_save_draw,

@@ -382,7 +382,7 @@ export function Toolbar({ showAddPanel, onToggleAddPanel, className }: ToolbarPr
    */
   const startTasksForInstance = useCallback(
     async (targetInstance: Instance, options?: TaskStartOptions): Promise<boolean> => {
-      const { schedulePolicyName, onPhaseChange, startFromTaskId, singleTaskId } = options || {};
+      const { schedulePolicyName, onPhaseChange, startFromTaskId, singleTaskId, autoMasRunId } = options || {};
       const targetId = targetInstance.id;
       const targetTasks = targetInstance.selectedTasks || [];
       lastStartCancelledRef.current = false;
@@ -1366,6 +1366,7 @@ export function Toolbar({ showAddPanel, onToggleAddPanel, className }: ToolbarPr
             useAppStore.getState().globalOptionValues,
             projectInterface?.option ?? {},
           ),
+          autoMasRunId,
         );
 
         // 后端已确认提交任务，确保前端运行状态不被启动期间其他实例的旧快照覆盖
@@ -1729,6 +1730,7 @@ export function Toolbar({ showAddPanel, onToggleAddPanel, className }: ToolbarPr
             source?: string;
             combo?: string;
             instanceId?: string;
+            autoMasRunId?: string;
             onSettled?: (started: boolean) => void;
           }
         | undefined;
@@ -1786,6 +1788,7 @@ export function Toolbar({ showAddPanel, onToggleAddPanel, className }: ToolbarPr
       try {
         const success = await scheduleTriggerRef.current(currentInstance, {
           onPhaseChange: setAutoConnectPhase,
+          autoMasRunId: detail?.source === 'autostart' ? detail.autoMasRunId : undefined,
         });
         if (isHotkey && success) {
           currentAddLog(currentInstance.id, {

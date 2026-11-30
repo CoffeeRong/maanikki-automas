@@ -903,6 +903,8 @@ struct StartTasksRequest {
     /// 当前 controller 描述，仅用于遥测埋点
     #[serde(default)]
     controller_info: Option<ControllerInfo>,
+    #[serde(default)]
+    auto_mas_run_id: Option<String>,
 }
 
 /// POST /api/maa/instances/:id/tasks/start
@@ -939,6 +941,7 @@ async fn handle_start_tasks(
         body.pi_envs,
         body.reset_state.unwrap_or(true),
         body.controller_info,
+        body.auto_mas_run_id,
     )
     .await
     {

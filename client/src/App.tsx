@@ -72,6 +72,7 @@ import { cleanupExpiredLogs } from '@/utils/logRetention';
 import { useMaaCallbackLogger, useMaaAgentLogger } from '@/utils/useMaaCallbackLogger';
 import { subscribeBackendEvent } from '@/utils/backendEvent';
 import { selectStartupInstance } from '@/utils/startupInstance';
+import { AutoMasBatchObserver } from '@/utils/autoMasBatchObserver';
 import { getInterfaceLangKey } from '@/i18n';
 import { applyTheme, resolveThemeMode, registerCustomAccent, clearCustomAccents } from '@/themes';
 import { Toaster, toast } from 'sonner';
@@ -446,6 +447,15 @@ function App() {
   const pendingAutoTasksRef = useRef(false);
   // 自动执行选中的实例：随 mxu-start-tasks 事件传给启动方，避免执行时再读活动实例而跑错账号。
   const autoRunTargetInstanceIdRef = useRef<string | null>(null);
+  // Experimental per-process token and in-memory observation only: no account
+  // identity, authenticated result transport, or production launcher yet.
+  const autoMasRunIdRef = useRef<string | null>(null);
+  const autoMasLaunchRejectedRef = useRef(false);
+  const autoMasObserverRef = useRef<{
+    instanceId: string;
+    observer: AutoMasBatchObserver;
+    latest: ReturnType<AutoMasBatchObserver['observe']>;
+  } | null>(null);
   // 自动任务已分发但尚未完成启动时，也要阻止下载完成触发自动安装。
   // 否则小体积更新可能在 500ms 的任务分发延迟或连接准备期间先完成下载。
   const autoTaskLaunchPendingRef = useRef(false);
@@ -456,6 +466,7 @@ function App() {
     if (state.installStatus !== 'idle') return;
     if (state.autoInstallPending) return;
     if (autoTaskLaunchPendingRef.current) return;
+    if (autoMasRunIdRef.current) return;
     if (state.instances.some((i) => i.isRunning)) return;
     const exploration = useExplorationStore.getState();
     if (exploration.enabled || explorationOwnsWindow() || !['off', 'error'].includes(exploration.status)) return;
@@ -558,6 +569,7 @@ function App() {
   );
 
   const checkAutomaticUpdate = useCallback(async (background = false) => {
+    if (autoMasRunIdRef.current) return;
     const state = useAppStore.getState();
     const project = state.projectInterface;
     if (!project?.version || !(project.mirrorchyan_rid || project.github)) return;
@@ -846,6 +858,19 @@ function App() {
         }
       }
 
+      if (isTauri()) {
+        try {
+          autoMasRunIdRef.current = await invoke<string | null>('get_auto_mas_run_id');
+          if (autoMasRunIdRef.current && !isAutoStart) throw new Error('自启动状态无法确认');
+        } catch (err) {
+          // Never let a rejected integration request fall through to auto-run.
+          autoMasLaunchRejectedRef.current = true;
+          log.error('AUTO-MAS 启动请求无效，跳过自动执行:', err);
+          void showWindow();
+          toast.error('AUTO-MAS 启动请求无效，已跳过自动执行');
+        }
+      }
+
       if (!isAutoStart) {
         showWindow();
       } else if (isTauri()) {
@@ -1111,6 +1136,7 @@ function App() {
       let isAutoRunOnLaunchMode = false;
       if (isTauri()) {
         try {
+          if (autoMasLaunchRejectedRef.current) throw new Error('AUTO-MAS 请求被拒绝');
           // 复用启动早期已检测的自启动结果，避免重复调用 is_autostart
           if (isAutoStart) {
             useAppStore.getState().setIsAutoStartMode(true);
@@ -1174,6 +1200,13 @@ function App() {
 
               autoStartTasksPending = true;
               autoRunTargetInstanceIdRef.current = targetInstanceId;
+              if (autoMasRunIdRef.current) {
+                autoMasObserverRef.current = {
+                  instanceId: targetInstanceId,
+                  observer: new AutoMasBatchObserver(autoMasRunIdRef.current, targetInstanceId),
+                  latest: null,
+                };
+              }
             } else {
               log.warn('自动执行：目标实例不存在，跳过自动执行');
             }
@@ -1193,6 +1226,7 @@ function App() {
               detail: {
                 source: 'autostart',
                 instanceId: autoRunTargetInstanceIdRef.current ?? undefined,
+                autoMasRunId: autoMasRunIdRef.current ?? undefined,
                 onSettled: () => {
                   autoTaskLaunchPendingRef.current = false;
                   // 启动失败时任务不会产生 running -> idle 状态变化，需要在这里补一次安装检查；
@@ -1268,6 +1302,14 @@ function App() {
       if (!isDebugVersion(result.interface.version)) {
         const pendingUpdate = await getPendingUpdateInfo(result.interface.version);
         if (pendingUpdate) {
+          if (autoMasRunIdRef.current) {
+            // Restarting can duplicate or detach this integration request.
+            autoStartTasksPending = false;
+            autoMasObserverRef.current = null;
+            void showWindow();
+            toast.error('存在待安装更新，请先处理更新后再启动 AUTO-MAS 任务');
+            return;
+          }
           log.info('检测到待安装更新:', pendingUpdate.versionName);
           // 恢复更新状态
           setUpdateInfo({
@@ -1421,6 +1463,12 @@ function App() {
         : undefined;
     const backendStates = await maaService.getAllStates();
     if (seq !== backendStatesSeqRef.current || !backendStates) return false;
+    const correlated = autoMasObserverRef.current;
+    if (correlated) {
+      const snapshot = backendStates.instances[correlated.instanceId];
+      if (!snapshot) autoMasObserverRef.current = null;
+      else correlated.latest = correlated.observer.observe(correlated.instanceId, snapshot);
+    }
     const startingAfter =
       typeof document !== 'undefined'
         ? document.documentElement.dataset.maanikkiStartingInstance
@@ -1599,6 +1647,7 @@ function App() {
             detail: {
               source: 'autostart',
               instanceId: autoRunTargetInstanceIdRef.current ?? undefined,
+              autoMasRunId: autoMasRunIdRef.current ?? undefined,
             },
           }),
         );
@@ -1617,6 +1666,7 @@ function App() {
             detail: {
               source: 'autostart',
               instanceId: autoRunTargetInstanceIdRef.current ?? undefined,
+              autoMasRunId: autoMasRunIdRef.current ?? undefined,
             },
           }),
         );
